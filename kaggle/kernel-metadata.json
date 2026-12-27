@@ -1,5 +1,5 @@
 {
-  "id": "shlok071/gui-owl-1-5-4b-v2p-2xt4",
+  "id": "shlok071/gui-owl-1-5-4b-v2p-2xt4-fp16-training",
   "title": "GUI-Owl-1.5-4B V2P 2xT4 FP16 Training",
   "code_file": "train_v2p_2xt4.py",
   "language": "python",
