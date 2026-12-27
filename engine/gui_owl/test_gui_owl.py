@@ -1,0 +1,159 @@
+"""Comprehensive unit & integration tests for engine/gui_owl."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from engine.gui_owl.living_manifest import (
+    CommitState,
+    LivingManifestStore,
+    ManifestIntegrityError,
+    SafeGroundThresholds,
+    SmokeGateError,
+    compute_file_sha256,
+)
+from engine.gui_owl.pointer_head import (
+    HAS_TORCH,
+    BilinearPointerHead,
+    EngineMode,
+    ModeController,
+    NumpyBilinearPointerHead,
+    normalized_axial_entropy,
+    prepare_zoomclick_stage,
+    project_crop_point,
+    stage2_crop_box,
+)
+from engine.gui_owl.server import GuiOwlEngine
+
+
+def test_numpy_bilinear_pointer_head_exact_param_count():
+    head = NumpyBilinearPointerHead(d_model=2560, rank=128)
+    assert head.param_count() == 660_481
+    rng = np.random.default_rng(42)
+    actor = rng.standard_normal((2, 2560)).astype(np.float32)
+    vis = rng.standard_normal((2, 480, 2560)).astype(np.float32)
+    logits = head(actor, vis)
+    assert logits.shape == (2, 480)
+    assert np.isfinite(logits).all()
+
+
+@pytest.mark.skipif(not HAS_TORCH, reason="PyTorch runtime not installed")
+def test_torch_and_numpy_pointer_head_exact_parity():
+    import torch
+
+    th = BilinearPointerHead(d_model=2560, rank=128)
+    assert th.param_count() == 660_481
+    nh = th.to_numpy_head()
+    assert nh.param_count() == 660_481
+
+    torch.manual_seed(11)
+    actor = torch.randn(2, 2560)
+    vis = torch.randn(2, 480, 2560)
+    t_logits = th(actor, vis).detach().numpy()
+    n_logits = nh(actor.numpy(), vis.numpy())
+    assert np.max(np.abs(t_logits - n_logits)) < 1e-4
+
+
+def test_normalized_axial_entropy_bounds():
+    uniform_s1 = np.ones((16, 30), dtype=np.float64) / 480.0
+    _, _, h_unif = normalized_axial_entropy(uniform_s1)
+    assert abs(h_unif - 2.0) < 1e-6
+
+    sharp = np.zeros((16, 30), dtype=np.float64)
+    sharp[8, 15] = 1.0
+    _, _, h_sharp = normalized_axial_entropy(sharp)
+    assert h_sharp < 1e-6
+
+
+def test_zoomclick_two_stage_and_mode_controller():
+    img = Image.new("RGB", (1920, 1080), color=(30, 30, 30))
+    s1_img, s1_grid = prepare_zoomclick_stage(img, stage=1)
+    assert s1_img.size == (960, 512)
+    assert s1_grid == (30, 16)
+
+    crop = stage2_crop_box(img.size, (0.5, 0.5))
+    s2_img, s2_grid = prepare_zoomclick_stage(img, stage=2, crop_box=crop)
+    assert s2_img.size == (512, 512)
+    assert s2_grid == (16, 16)
+
+    nx, ny = project_crop_point((0.5, 0.5), crop, img.size)
+    assert 490.0 <= nx <= 510.0 and 490.0 <= ny <= 510.0
+
+    sharp = np.zeros((16, 16), dtype=np.float64)
+    sharp[8, 8] = 1.0
+    mode, h_ax, _, _, _, _, abstain = ModeController().decide(sharp)
+    assert mode == EngineMode.FAST_POINTER and not abstain and h_ax < 1e-6
+
+    uniform = np.ones((16, 16), dtype=np.float64) / 256.0
+    mode_u, _, _, _, _, _, abstain_u = ModeController().decide(uniform)
+    assert mode_u == EngineMode.REFLECT_COT and abstain_u
+
+
+def test_gui_owl_engine_localize_end_to_end():
+    head = NumpyBilinearPointerHead(d_model=64, rank=16)
+
+    def dummy_hidden(_img, _prompt, grid):
+        n_vis = grid[0] * grid[1]
+        rng = np.random.default_rng(7)
+        return (
+            rng.standard_normal(64).astype(np.float32),
+            rng.standard_normal((n_vis, 64)).astype(np.float32),
+        )
+
+    engine = GuiOwlEngine("gui-owl-1.5-4b-pointer", head, dummy_hidden)
+    res = engine.localize(Image.new("RGB", (1920, 1080)), "Click Settings")
+    assert res.stage == 2
+    assert 0.0 <= res.x_norm1000 <= 1000.0
+    assert 0.0 <= res.y_norm1000 <= 1000.0
+
+
+def test_living_manifest_lifecycle_tamper_and_rollback(tmp_path: Path):
+    gguf = tmp_path / "gui-owl-1.5-4b-mixed.gguf"
+    gguf.write_bytes(b"GGUF_V3_BASE_MODEL")
+    base_hash = compute_file_sha256(gguf)
+
+    store = LivingManifestStore(tmp_path / "store", gguf_path=gguf)
+    w_t1 = np.ones((8, 16), dtype=np.float32) * 0.25
+    w_v1 = np.ones((8, 16), dtype=np.float32) * 0.50
+
+    c1 = store.quarantine_update(pointer_W_T=w_t1, pointer_W_V=w_v1, tau=1.0, base_gguf_sha256=base_hash)
+    assert c1.state == CommitState.QUARANTINED
+
+    with pytest.raises(SmokeGateError):
+        store.living_compact(c1.commit_id)
+
+    ok, _ = store.run_smoke_gate(c1.commit_id, lambda m: float(m.tau) == 1.0)
+    assert ok
+    store.living_compact(c1.commit_id)
+    active1 = store.load_active()
+    assert active1.commit_id == 1
+    assert np.allclose(active1.pointer_W_T, w_t1)
+
+    w_t2 = w_t1 * 2.0
+    c2 = store.quarantine_update(
+        pointer_W_T=w_t2,
+        pointer_W_V=w_v1,
+        tau=1.5,
+        base_gguf_sha256=base_hash,
+        thresholds=SafeGroundThresholds(sigma_factor=3.5),
+    )
+    ok2, _ = store.run_smoke_gate(c2.commit_id, lambda m: True)
+    assert ok2
+    store.living_compact(c2.commit_id)
+    assert store.load_active().commit_id == 2
+
+    restored = store.checkout(1)
+    assert restored.commit_id == 1
+    assert restored.thresholds.sigma_factor == 4.0
+    assert np.allclose(store.load_active().pointer_W_T, w_t1)
+
+    c1_file = tmp_path / "store" / "commits" / "00000001.lpmanifest"
+    raw = bytearray(c1_file.read_bytes())
+    raw[-1] ^= 0xFF
+    c1_file.write_bytes(bytes(raw))
+    with pytest.raises(ManifestIntegrityError):
+        store.load_active()

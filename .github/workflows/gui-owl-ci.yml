@@ -1,0 +1,45 @@
+name: gui-owl-local CI
+
+on:
+  push:
+    branches: [main, gui-owl-v3]
+  pull_request:
+
+jobs:
+  python-tests:
+    name: Python Engine & ML Dry-Run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install numpy pillow pytest fastapi uvicorn
+      - name: Run GUI-Owl engine & manifest unit tests
+        run: pytest -v engine/gui_owl/test_gui_owl.py
+      - name: Run Kaggle V2P dry-run & PQ-BA-WSC self-test
+        run: |
+          python kaggle/train_v2p_2xt4.py --dry-run
+          python kaggle/quant_pqbawsc.py --self-test
+
+  rust-check:
+    name: Rust Check & Unit Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.89"
+      - uses: Swatinem/rust-cache@v2
+      - name: Check all targets
+        run: cargo check --all-targets
+      - name: Run unit tests (coact_sandbox, ui_fsm, win32)
+        run: cargo test --lib -- --nocapture

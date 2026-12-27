@@ -1,0 +1,19 @@
+# GUI-Owl-1.5-4B Local Grounder Configuration for DeskDive v0.5.2
+# Matches DeskDive's strict AppConfig schema (#[serde(deny_unknown_fields)]).
+# Copy to ~/.config/deskdive/config.toml (Linux/macOS) or %APPDATA%\deskdive\config.toml (Windows).
+
+version = 1
+
+[routing]
+motor = "gui-owl"
+
+[providers.gui-owl]
+kind = "openai-grounding"
+endpoint = "http://127.0.0.1:8001/v1/chat/completions"
+model = "gui-owl-1.5-4b-pointer"
+
+[control]
+# GUI-Owl server already executes internal 2-stage ZoomClick (960x512 -> 512x512);
+# disable DeskDive's client-side refiner to prevent double-zooming.
+grounding_space = "norm1000"
+grounding_refine = "never"

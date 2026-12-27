@@ -1,0 +1,120 @@
+diff --git a/common/result_norm_ring.h b/common/result_norm_ring.h
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/common/result_norm_ring.h
+@@ -0,0 +1,55 @@
++#pragma once
++#include <atomic>
++#include <cstdint>
++#include <cstring>
++#include <mutex>
++#include <vector>
++
++// Lock-free producer / mutex-guarded consumer ring buffer for pre-lm_head
++// `result_norm` hidden states (avoids allocating/copying ~623 MB vocab logits).
++struct result_norm_header {
++    uint32_t magic;    // 'R','N','R','M' = 0x4D524E52
++    uint32_t version;  // 1
++    uint32_t n_embd;   // e.g. 2560
++    uint32_t n_tok;    // rows captured in this slot
++    uint64_t seq;      // monotonically increasing eval sequence
++};
++
++class result_norm_spsc {
++public:
++    static constexpr uint32_t MAGIC = 0x4D524E52u;
++    explicit result_norm_spsc(size_t capacity_slots = 64, size_t max_bytes = 2560 * 1024 * sizeof(float))
++        : cap_(capacity_slots), max_bytes_(max_bytes),
++          hdrs_(capacity_slots), bufs_(capacity_slots, std::vector<uint8_t>(max_bytes)) {}
++
++    bool try_push(const void * data, size_t nbytes, uint32_t n_embd, uint32_t n_tok) noexcept {
++        if (nbytes == 0 || nbytes > max_bytes_) return false;
++        const size_t w = write_.load(std::memory_order_relaxed);
++        const size_t r = read_.load(std::memory_order_acquire);
++        if (w - r >= cap_) return false;
++        const size_t slot = w % cap_;
++        std::memcpy(bufs_[slot].data(), data, nbytes);
++        hdrs_[slot] = { MAGIC, 1u, n_embd, n_tok, ++seq_ };
++        write_.store(w + 1, std::memory_order_release);
++        return true;
++    }
++
++    bool try_pop(result_norm_header & hdr, std::vector<uint8_t> & out) noexcept {
++        std::lock_guard<std::mutex> lk(pop_mu_);
++        const size_t r = read_.load(std::memory_order_relaxed);
++        const size_t w = write_.load(std::memory_order_acquire);
++        if (r == w) return false;
++        const size_t slot = r % cap_;
++        hdr = hdrs_[slot];
++        const size_t nbytes = static_cast<size_t>(hdr.n_embd) * hdr.n_tok * sizeof(float);
++        out.assign(bufs_[slot].begin(), bufs_[slot].begin() + nbytes);
++        read_.store(r + 1, std::memory_order_release);
++        return true;
++    }
++private:
++    size_t cap_, max_bytes_;
++    std::atomic<size_t> write_{0}, read_{0};
++    uint64_t seq_{0};
++    std::mutex pop_mu_;
++    std::vector<result_norm_header> hdrs_;
++    std::vector<std::vector<uint8_t>> bufs_;
++};
+diff --git a/tools/server/server.cpp b/tools/server/server.cpp
+index 2222222..3333333 100644
+--- a/tools/server/server.cpp
++++ b/tools/server/server.cpp
+@@ -18,6 +18,7 @@
+ #include "common.h"
++#include "result_norm_ring.h"
+ 
+@@ -120,6 +121,36 @@
++static result_norm_spsc g_rn_ring;
++
++static bool cb_eval_result_norm(struct ggml_tensor * t, bool ask, void * user_data) {
++    if (ask) {
++        return t != nullptr && std::strcmp(t->name, "result_norm") == 0;
++    }
++    if (t == nullptr || t->type != GGML_TYPE_F32) return true;
++    auto * ring = static_cast<result_norm_spsc *>(user_data);
++    const uint32_t n_embd = static_cast<uint32_t>(t->ne[0]);
++    const uint32_t n_tok  = static_cast<uint32_t>(t->ne[1]);
++    const size_t nbytes   = static_cast<size_t>(n_embd) * n_tok * sizeof(float);
++    static thread_local std::vector<float> tmp;
++    tmp.resize(static_cast<size_t>(n_embd) * n_tok);
++    ggml_backend_tensor_get(t, tmp.data(), 0, nbytes);
++    ring->try_push(tmp.data(), nbytes, n_embd, n_tok);
++    return true;
++}
++
++// Gate `-fa off` strictly behind llama.cpp issue #29629 kernel check.
++static bool needs_fa_off_29629(const common_params & params) {
++#if defined(LLAMA_HAS_FA_29629_FIX)
++    (void) params;
++    return false;
++#else
++    return params.flash_attn_type != LLAMA_FLASH_ATTN_TYPE_DISABLED
++        && std::getenv("LLAMA_ALLOW_FA_29629") == nullptr;
++#endif
++}
++
+@@ -410,6 +441,14 @@
++    if (needs_fa_off_29629(params)) {
++        params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
++    }
++    params.cb_eval = cb_eval_result_norm;
++    params.cb_eval_user_data = &g_rn_ring;
++
+@@ -890,6 +929,18 @@
++    svr->Get("/v1/result_norm", [](const httplib::Request &, httplib::Response & res) {
++        result_norm_header hdr{};
++        std::vector<uint8_t> payload;
++        if (!g_rn_ring.try_pop(hdr, payload)) {
++            res.status = 204;
++            return;
++        }
++        std::string body(sizeof(hdr) + payload.size(), '\0');
++        std::memcpy(body.data(), &hdr, sizeof(hdr));
++        std::memcpy(body.data() + sizeof(hdr), payload.data(), payload.size());
++        res.set_content(std::move(body), "application/octet-stream");
++    });
