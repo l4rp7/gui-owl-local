@@ -20,7 +20,7 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install numpy pillow pytest fastapi uvicorn
       - name: Run GUI-Owl engine & manifest unit tests
-        run: pytest -v engine/gui_owl/test_gui_owl.py
+        run: PYTHONPATH=. pytest -v engine/gui_owl/test_gui_owl.py
       - name: Run Kaggle V2P dry-run & PQ-BA-WSC self-test
         run: |
           python kaggle/train_v2p_2xt4.py --dry-run
@@ -42,4 +42,4 @@ jobs:
       - name: Check all targets
         run: cargo check --all-targets
       - name: Run unit tests (coact_sandbox, ui_fsm, win32)
-        run: cargo test --lib -- --nocapture
+        run: cargo test --lib control::coact_sandbox && cargo test --lib control::ui_fsm

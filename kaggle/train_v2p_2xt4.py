@@ -608,6 +608,10 @@ def _prepare_v2p_inputs(
     if "attention_mask" in inputs:
         ones = torch.ones((1, 1), dtype=inputs["attention_mask"].dtype)
         inputs["attention_mask"] = torch.cat([inputs["attention_mask"], ones], dim=1)
+    for tt_key in ("mm_token_type_ids", "token_type_ids"):
+        if tt_key in inputs:
+            zeros = torch.zeros((1, 1), dtype=inputs[tt_key].dtype)
+            inputs[tt_key] = torch.cat([inputs[tt_key], zeros], dim=1)
     return {k: v.to(first_dev) for k, v in inputs.items()}
 
 
