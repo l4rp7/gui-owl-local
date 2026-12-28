@@ -1,0 +1,18 @@
+{
+  "id": "shlok071/gui-owl-1-5-4b-pqbawsc-gguf",
+  "title": "GUI-Owl-1.5-4B PQBAWSC GGUF",
+  "code_file": "run_quant_2xt4.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "machine_shape": "NvidiaTeslaT4",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "shlok071/gui-owl-1-5-4b-v2p-2xt4-fp16-training"
+  ],
+  "model_sources": []
+}

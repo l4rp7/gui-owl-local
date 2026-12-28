@@ -1,0 +1,141 @@
+[
+  {
+    "step": 0,
+    "elapsed_min": 3.98,
+    "total": 200,
+    "stage1_acc": 3.0,
+    "zoomclick_acc": 3.0,
+    "buckets_zoomclick": {
+      "macos_icon": 0.0,
+      "macos_text": 7.41,
+      "windows_icon": 1.59,
+      "windows_text": 3.12
+    }
+  },
+  {
+    "step": 250,
+    "loss": 4.4644,
+    "elapsed_min": 72.27,
+    "total": 200,
+    "stage1_acc": 37.5,
+    "zoomclick_acc": 65.0,
+    "buckets_zoomclick": {
+      "macos_icon": 64.29,
+      "macos_text": 66.67,
+      "windows_icon": 60.32,
+      "windows_text": 67.71
+    }
+  },
+  {
+    "step": 500,
+    "loss": 4.1285,
+    "elapsed_min": 138.13,
+    "total": 200,
+    "stage1_acc": 53.5,
+    "zoomclick_acc": 82.5,
+    "buckets_zoomclick": {
+      "macos_icon": 71.43,
+      "macos_text": 81.48,
+      "windows_icon": 82.54,
+      "windows_text": 84.38
+    }
+  },
+  {
+    "step": 750,
+    "loss": 3.9068,
+    "elapsed_min": 205.65,
+    "total": 200,
+    "stage1_acc": 63.5,
+    "zoomclick_acc": 85.5,
+    "buckets_zoomclick": {
+      "macos_icon": 78.57,
+      "macos_text": 85.19,
+      "windows_icon": 84.13,
+      "windows_text": 87.5
+    }
+  },
+  {
+    "step": 1000,
+    "loss": 3.1646,
+    "elapsed_min": 273.54,
+    "total": 200,
+    "stage1_acc": 67.5,
+    "zoomclick_acc": 83.5,
+    "buckets_zoomclick": {
+      "macos_icon": 78.57,
+      "macos_text": 85.19,
+      "windows_icon": 77.78,
+      "windows_text": 87.5
+    }
+  },
+  {
+    "step": 1250,
+    "loss": 3.2797,
+    "elapsed_min": 339.66,
+    "total": 200,
+    "stage1_acc": 72.0,
+    "zoomclick_acc": 88.5,
+    "buckets_zoomclick": {
+      "macos_icon": 71.43,
+      "macos_text": 88.89,
+      "windows_icon": 85.71,
+      "windows_text": 92.71
+    }
+  },
+  {
+    "step": 1500,
+    "loss": 3.1584,
+    "elapsed_min": 406.65,
+    "total": 200,
+    "stage1_acc": 76.0,
+    "zoomclick_acc": 87.0,
+    "buckets_zoomclick": {
+      "macos_icon": 78.57,
+      "macos_text": 96.3,
+      "windows_icon": 77.78,
+      "windows_text": 91.67
+    }
+  },
+  {
+    "step": 1750,
+    "loss": 3.3866,
+    "elapsed_min": 473.8,
+    "total": 200,
+    "stage1_acc": 82.0,
+    "zoomclick_acc": 92.0,
+    "buckets_zoomclick": {
+      "macos_icon": 78.57,
+      "macos_text": 100.0,
+      "windows_icon": 88.89,
+      "windows_text": 93.75
+    }
+  },
+  {
+    "step": 2000,
+    "loss": 2.5103,
+    "elapsed_min": 540.71,
+    "total": 200,
+    "stage1_acc": 82.0,
+    "zoomclick_acc": 93.0,
+    "buckets_zoomclick": {
+      "macos_icon": 85.71,
+      "macos_text": 100.0,
+      "windows_icon": 92.06,
+      "windows_text": 92.71
+    }
+  },
+  {
+    "step": 2250,
+    "loss": 3.2046,
+    "elapsed_min": 606.11,
+    "total": 200,
+    "stage1_acc": 83.5,
+    "zoomclick_acc": 93.0,
+    "buckets_zoomclick": {
+      "macos_icon": 85.71,
+      "macos_text": 100.0,
+      "windows_icon": 90.48,
+      "windows_text": 93.75
+    }
+  }
+]

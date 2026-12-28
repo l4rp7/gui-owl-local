@@ -12,6 +12,7 @@ Exact parameter count at d_model=2560, rank=128, use_rmsnorm=True, bias=False:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, Optional, Tuple
@@ -129,6 +130,41 @@ class NumpyBilinearPointerHead:
                 self.q_norm_weight = np.asarray(weights["q_norm.weight"], dtype=np.float32).copy()
             if "k_norm.weight" in weights:
                 self.k_norm_weight = np.asarray(weights["k_norm.weight"], dtype=np.float32).copy()
+
+    @classmethod
+    def from_npz(cls, path: str | Path, eps: float = 1e-6) -> "NumpyBilinearPointerHead":
+        """Load trained pointer head weights from a .npz archive (supports underscore and dotted keys)."""
+        alias = {
+            "q_proj_weight": "q_proj.weight",
+            "k_proj_weight": "k_proj.weight",
+            "q_norm_weight": "q_norm.weight",
+            "k_norm_weight": "k_norm.weight",
+            "log_scale": "log_scale",
+        }
+        with np.load(path, allow_pickle=False) as z:
+            raw = {alias.get(k, k): np.asarray(z[k], dtype=np.float32) for k in z.files}
+        for req_k in ("q_proj.weight", "k_proj.weight", "log_scale"):
+            if req_k not in raw:
+                raise KeyError(f"Missing required pointer key: {req_k}")
+        for k, arr in raw.items():
+            if not np.isfinite(arr).all():
+                raise ValueError(f"Non-finite values in pointer tensor: {k}")
+        rank, d_model = raw["q_proj.weight"].shape
+        if raw["k_proj.weight"].shape != (rank, d_model):
+            raise ValueError(f"k_proj shape {raw['k_proj.weight'].shape} != {(rank, d_model)}")
+        if raw["log_scale"].size != 1:
+            raise ValueError(f"log_scale must be scalar, got shape {raw['log_scale'].shape}")
+        has_qn, has_kn = "q_norm.weight" in raw, "k_norm.weight" in raw
+        if has_qn != has_kn:
+            raise ValueError("Both q_norm.weight and k_norm.weight are required when using RMSNorm")
+        use_rmsnorm = has_qn and has_kn
+        if use_rmsnorm:
+            for nk in ("q_norm.weight", "k_norm.weight"):
+                if raw[nk].shape != (d_model,):
+                    raise ValueError(f"{nk} shape {raw[nk].shape} != {(d_model,)}")
+        head = cls(d_model=int(d_model), rank=int(rank), use_rmsnorm=use_rmsnorm, eps=eps)
+        head.load_state_dict_numpy(raw)
+        return head
 
     def forward(
         self,

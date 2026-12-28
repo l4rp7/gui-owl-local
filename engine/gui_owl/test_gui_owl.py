@@ -157,3 +157,49 @@ def test_living_manifest_lifecycle_tamper_and_rollback(tmp_path: Path):
     c1_file.write_bytes(bytes(raw))
     with pytest.raises(ManifestIntegrityError):
         store.load_active()
+
+
+def test_numpy_pointer_head_from_npz_roundtrip(tmp_path: Path):
+    src = NumpyBilinearPointerHead(d_model=2560, rank=128, seed=7)
+    ckpt = tmp_path / "head.npz"
+    np.savez(
+        ckpt,
+        q_norm_weight=src.q_norm_weight,
+        k_norm_weight=src.k_norm_weight,
+        q_proj_weight=src.q_proj_weight,
+        k_proj_weight=src.k_proj_weight,
+        log_scale=src.log_scale.reshape(1),
+    )
+    loaded = NumpyBilinearPointerHead.from_npz(ckpt)
+    assert loaded.param_count() == 660_481
+    rng = np.random.default_rng(9)
+    a = rng.standard_normal((2, 2560)).astype(np.float32)
+    v = rng.standard_normal((2, 480, 2560)).astype(np.float32)
+    out = loaded(a, v)
+    assert out.shape == (2, 480) and np.isfinite(out).all()
+    assert np.allclose(out, src(a, v), atol=1e-6)
+
+
+def test_repo_trained_pointer_head_npz():
+    repo_npz = Path(__file__).resolve().parents[2] / "weights" / "best_pointer_head.npz"
+    assert repo_npz.exists(), f"Missing trained weights at {repo_npz}"
+    loaded = NumpyBilinearPointerHead.from_npz(repo_npz)
+    assert loaded.param_count() == 660_481
+    rng = np.random.default_rng(11)
+    a = rng.standard_normal((1, 2560)).astype(np.float32)
+    v = rng.standard_normal((1, 480, 2560)).astype(np.float32)
+    out = loaded(a, v)
+    assert out.shape == (1, 480) and np.isfinite(out).all()
+
+
+def test_pointer_head_from_npz_rejects_bad_norms(tmp_path: Path):
+    src = NumpyBilinearPointerHead(d_model=64, rank=8, seed=1)
+    bad_partial = tmp_path / "partial.npz"
+    np.savez(bad_partial, q_proj_weight=src.q_proj_weight, k_proj_weight=src.k_proj_weight, q_norm_weight=src.q_norm_weight, log_scale=src.log_scale)
+    with pytest.raises(ValueError, match="Both q_norm.weight and k_norm.weight"):
+        NumpyBilinearPointerHead.from_npz(bad_partial)
+
+    bad_shape = tmp_path / "bad_shape.npz"
+    np.savez(bad_shape, q_proj_weight=src.q_proj_weight, k_proj_weight=src.k_proj_weight, q_norm_weight=np.ones((32,), dtype=np.float32), k_norm_weight=np.ones((64,), dtype=np.float32), log_scale=src.log_scale)
+    with pytest.raises(ValueError, match="q_norm.weight shape"):
+        NumpyBilinearPointerHead.from_npz(bad_shape)

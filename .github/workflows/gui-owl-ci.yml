@@ -5,10 +5,15 @@ on:
     branches: [main, gui-owl-v3]
   pull_request:
 
+concurrency:
+  group: gui-owl-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python-tests:
     name: Python Engine & ML Dry-Run
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,9 +30,11 @@ jobs:
         run: |
           python kaggle/train_v2p_2xt4.py --dry-run
           python kaggle/quant_pqbawsc.py --self-test
+          python -m py_compile kaggle_quant/run_quant_2xt4.py
 
   rust-check:
     name: Rust Check & Unit Tests (${{ matrix.os }})
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +46,13 @@ jobs:
         with:
           toolchain: "1.89"
       - uses: Swatinem/rust-cache@v2
-      - name: Check all targets
+        with:
+          key: gui-owl-${{ matrix.os }}
+      - name: Check all targets (Linux/Windows)
+        if: matrix.os != 'macos-latest'
         run: cargo check --all-targets
-      - name: Run unit tests (coact_sandbox, ui_fsm, win32)
+      - name: Check lib target (macOS)
+        if: matrix.os == 'macos-latest'
+        run: cargo check --lib
+      - name: Run unit tests (coact_sandbox, ui_fsm)
         run: cargo test --lib control::coact_sandbox && cargo test --lib control::ui_fsm

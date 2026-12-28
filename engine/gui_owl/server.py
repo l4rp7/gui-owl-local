@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import os
 import struct
 from io import BytesIO
 from threading import Lock
@@ -279,9 +280,15 @@ def main() -> None:
     parser.add_argument("--model-id", default="gui-owl-1.5-4b-pointer")
     parser.add_argument("--llama-url", default="http://127.0.0.1:8080")
     parser.add_argument("--d-model", type=int, default=2560)
+    parser.add_argument("--pointer-npz", default=os.environ.get("GUI_OWL_POINTER_NPZ"))
     args = parser.parse_args()
 
-    head = NumpyBilinearPointerHead(d_model=args.d_model, rank=128)
+    if args.pointer_npz:
+        head = NumpyBilinearPointerHead.from_npz(args.pointer_npz)
+        if head.d_model != args.d_model:
+            raise ValueError(f"pointer NPZ d_model={head.d_model} != --d-model={args.d_model}")
+    else:
+        head = NumpyBilinearPointerHead(d_model=args.d_model, rank=128)
     engine = GuiOwlEngine(
         model_id=args.model_id,
         pointer_head=head,
