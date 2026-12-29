@@ -198,7 +198,10 @@ impl UiFsmStore {
         Ok(lines.join("\n"))
     }
 
-    pub fn from_jsonl(raw: &str, quarantine_after_failures: u32) -> Result<Self, serde_json::Error> {
+    pub fn from_jsonl(
+        raw: &str,
+        quarantine_after_failures: u32,
+    ) -> Result<Self, serde_json::Error> {
         let mut store = Self::new(quarantine_after_failures);
         for line in raw.lines().filter(|l| !l.trim().is_empty()) {
             let rec: FsmRecord = serde_json::from_str(line)?;

@@ -537,12 +537,7 @@ mod win {
             reserved: 0,
         };
         let mut cmdline = build_cmdline(&spec.program, &spec.args);
-        let cwd: Vec<u16> = spec
-            .work_dir
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect();
+        let cwd: Vec<u16> = spec.work_dir.as_os_str().encode_wide().chain([0]).collect();
         let env_block: [u16; 2] = [0, 0];
         let mut startup = STARTUPINFOEXW::default();
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;

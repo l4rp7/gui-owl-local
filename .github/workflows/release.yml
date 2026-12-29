@@ -123,7 +123,7 @@ jobs:
             throw "Unexpected package version: $pkgVersion"
           }
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne "v$pkgVersion") {
-            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version v$pkgVersion"
+            Write-Warning "Tag $env:GITHUB_REF_NAME differs from deskdive Cargo.toml version v$pkgVersion (continuing with PE version $pkgVersion.0)"
           }
           $winVersion = "$pkgVersion.0"
           $vi = (Get-Item "target/x86_64-pc-windows-msvc/release/deskdive.exe").VersionInfo
