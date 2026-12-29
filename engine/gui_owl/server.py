@@ -16,6 +16,7 @@ from urllib import request as urlrequest
 import numpy as np
 from PIL import Image
 
+from .frame_delta import FrameDeltaConfig, FrameDeltaGate
 from .pointer_head import (
     HAS_TORCH,
     BilinearPointerHead,
@@ -132,6 +133,7 @@ class GuiOwlEngine:
         sg_cfg: SafeGroundConfig = SafeGroundConfig(),
         zc_cfg: ZoomClickConfig = ZoomClickConfig(),
         device: str = "cpu",
+        delta_gate: FrameDeltaGate | None = None,
     ) -> None:
         self.model_id = model_id
         self.device = device
@@ -144,6 +146,7 @@ class GuiOwlEngine:
         self.reflect_fn = reflect_fn
         self.controller = ModeController(sg_cfg)
         self.zc_cfg = zc_cfg
+        self.delta_gate = delta_gate
 
     def _score(self, image: Image.Image, prompt: str, grid: Tuple[int, int]) -> np.ndarray:
         actor_h, vis_h = self.hidden_fn(image, prompt, grid)
@@ -161,22 +164,44 @@ class GuiOwlEngine:
         return probs.reshape(h_p, w_p)
 
     def localize(self, image: Image.Image, prompt: str) -> PointerResult:
-        s1_img, s1_grid = prepare_zoomclick_stage(image, stage=1, cfg=self.zc_cfg)
-        p1 = self._score(s1_img, prompt, s1_grid)
-        pt1 = soft_argmax_2d(p1)
+        decision = self.delta_gate.evaluate(image, prompt) if self.delta_gate is not None else None
+        if decision is not None and decision.action == "skip" and decision.cached_result is not None:
+            return decision.cached_result
 
-        crop = stage2_crop_box(image.size, pt1, cfg=self.zc_cfg)
-        s2_img, s2_grid = prepare_zoomclick_stage(image, stage=2, crop_box=crop, cfg=self.zc_cfg)
-        p2 = self._score(s2_img, prompt, s2_grid)
-        pt2 = soft_argmax_2d(p2)
-        x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
+        if decision is not None and decision.action == "roi" and decision.roi_box is not None:
+            crop = decision.roi_box
+            s2_img, s2_grid = prepare_zoomclick_stage(image, stage=2, crop_box=crop, cfg=self.zc_cfg)
+            p2 = self._score(s2_img, prompt, s2_grid)
+            pt2 = soft_argmax_2d(p2)
+            x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
+            cx = (crop[0] + crop[2]) / (2.0 * max(1, image.size[0]))
+            cy = (crop[1] + crop[3]) / (2.0 * max(1, image.size[1]))
+            history = np.array([[cx, cy], [x_n1000 / 1000.0, y_n1000 / 1000.0]], dtype=np.float64)
+            mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p2, history)
+            if abstain or mode == EngineMode.REFLECT_COT:
+                s1_img, s1_grid = prepare_zoomclick_stage(image, stage=1, cfg=self.zc_cfg)
+                p1 = self._score(s1_img, prompt, s1_grid)
+                pt1 = soft_argmax_2d(p1)
+                crop = stage2_crop_box(image.size, pt1, cfg=self.zc_cfg)
+                s2_img, s2_grid = prepare_zoomclick_stage(image, stage=2, crop_box=crop, cfg=self.zc_cfg)
+                p2 = self._score(s2_img, prompt, s2_grid)
+                pt2 = soft_argmax_2d(p2)
+                x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
+                history = np.array([[pt1[0], pt1[1]], [x_n1000 / 1000.0, y_n1000 / 1000.0]], dtype=np.float64)
+                mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p2, history)
+        else:
+            s1_img, s1_grid = prepare_zoomclick_stage(image, stage=1, cfg=self.zc_cfg)
+            p1 = self._score(s1_img, prompt, s1_grid)
+            pt1 = soft_argmax_2d(p1)
+            crop = stage2_crop_box(image.size, pt1, cfg=self.zc_cfg)
+            s2_img, s2_grid = prepare_zoomclick_stage(image, stage=2, crop_box=crop, cfg=self.zc_cfg)
+            p2 = self._score(s2_img, prompt, s2_grid)
+            pt2 = soft_argmax_2d(p2)
+            x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
+            history = np.array([[pt1[0], pt1[1]], [x_n1000 / 1000.0, y_n1000 / 1000.0]], dtype=np.float64)
+            mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p2, history)
 
-        history = (
-            np.array([[pt1[0] * 1000.0, pt1[1] * 1000.0], [x_n1000, y_n1000]], dtype=np.float64)
-            / 1000.0
-        )
-        mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p2, history)
-        return PointerResult(
+        res = PointerResult(
             x_norm1000=round(x_n1000, 2),
             y_norm1000=round(y_n1000, 2),
             stage=2,
@@ -189,6 +214,9 @@ class GuiOwlEngine:
             abstain=abstain,
             crop_box=crop,
         )
+        if self.delta_gate is not None:
+            self.delta_gate.commit(image, prompt, res)
+        return res
 
 
 def create_app(engine: GuiOwlEngine):
@@ -208,6 +236,7 @@ def create_app(engine: GuiOwlEngine):
                 "stage1": list(engine.zc_cfg.stage1_size),
                 "stage2": list(engine.zc_cfg.stage2_size),
             },
+            "delta_gate": engine.delta_gate.stats() if engine.delta_gate is not None else {"enabled": False},
         }
 
     @app.post("/v1/chat/completions")
@@ -281,6 +310,7 @@ def main() -> None:
     parser.add_argument("--llama-url", default="http://127.0.0.1:8080")
     parser.add_argument("--d-model", type=int, default=2560)
     parser.add_argument("--pointer-npz", default=os.environ.get("GUI_OWL_POINTER_NPZ"))
+    parser.add_argument("--delta-gate", type=float, default=0.0, help="Enable FrameDeltaGate SAD threshold (0 disables)")
     args = parser.parse_args()
 
     if args.pointer_npz:
@@ -289,10 +319,12 @@ def main() -> None:
             raise ValueError(f"pointer NPZ d_model={head.d_model} != --d-model={args.d_model}")
     else:
         head = NumpyBilinearPointerHead(d_model=args.d_model, rank=128)
+    gate = FrameDeltaGate(FrameDeltaConfig(tile_sad_threshold=args.delta_gate)) if args.delta_gate > 0.0 else None
     engine = GuiOwlEngine(
         model_id=args.model_id,
         pointer_head=head,
         hidden_fn=_llama_hidden_adapter(args.llama_url, args.d_model),
+        delta_gate=gate,
     )
     uvicorn.run(create_app(engine), host=args.host, port=args.port, ws="none")
 

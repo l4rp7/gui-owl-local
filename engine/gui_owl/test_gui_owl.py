@@ -203,3 +203,56 @@ def test_pointer_head_from_npz_rejects_bad_norms(tmp_path: Path):
     np.savez(bad_shape, q_proj_weight=src.q_proj_weight, k_proj_weight=src.k_proj_weight, q_norm_weight=np.ones((32,), dtype=np.float32), k_norm_weight=np.ones((64,), dtype=np.float32), log_scale=src.log_scale)
     with pytest.raises(ValueError, match="q_norm.weight shape"):
         NumpyBilinearPointerHead.from_npz(bad_shape)
+
+
+def test_frame_delta_gate_full_skip_roi_prompt_change():
+    from engine.gui_owl.frame_delta import FrameDeltaConfig, FrameDeltaGate
+    from engine.gui_owl.pointer_head import PointerResult
+
+    gate = FrameDeltaGate(FrameDeltaConfig(tile_sad_threshold=3.0))
+    base = Image.fromarray(np.full((720, 1280, 3), 120, dtype=np.uint8))
+    d1 = gate.evaluate(base, "click save")
+    assert d1.action == "full" and d1.changed_ratio == 1.0
+    dummy = PointerResult(
+        x_norm1000=500.0, y_norm1000=500.0, stage=2, mode=EngineMode.FAST_POINTER,
+        axial_entropy=0.1, u_ta=0.1, u_ie=0.1, u_cd=0.0, u_total=0.1, abstain=False, crop_box=(0, 0, 1280, 720)
+    )
+    gate.commit(base, "click save", dummy)
+    d_skip = gate.evaluate(base.copy(), "click save")
+    assert d_skip.action == "skip" and d_skip.cached_result is dummy
+    assert gate.evaluate(base.copy(), "click cancel").action == "full"
+    arr_roi = np.full((720, 1280, 3), 120, dtype=np.uint8)
+    arr_roi[80:160, 80:160] = 240
+    d_roi = gate.evaluate(Image.fromarray(arr_roi), "click save")
+    assert d_roi.action == "roi" and d_roi.roi_box is not None
+    arr_full = np.full((720, 1280, 3), 240, dtype=np.uint8)
+    assert gate.evaluate(Image.fromarray(arr_full), "click save").action == "full"
+    st = gate.stats()
+    assert st["enabled"] is True and st["skip_hits"] == 1 and st["roi_hits"] == 1
+
+
+def test_engine_localize_delta_gate_backend_call_counts():
+    from engine.gui_owl.frame_delta import FrameDeltaConfig, FrameDeltaGate
+
+    head = NumpyBilinearPointerHead(d_model=32, rank=8, seed=3)
+    calls = []
+
+    def fake_hidden(img, prompt, grid):
+        calls.append((prompt, grid))
+        rng = np.random.default_rng(1)
+        return rng.standard_normal(32).astype(np.float32), rng.standard_normal((grid[0] * grid[1], 32)).astype(np.float32)
+
+    engine = GuiOwlEngine(
+        model_id="test", pointer_head=head, hidden_fn=fake_hidden,
+        delta_gate=FrameDeltaGate(FrameDeltaConfig(tile_sad_threshold=3.0)),
+    )
+    base = Image.fromarray(np.full((720, 1280, 3), 100, dtype=np.uint8))
+    r1 = engine.localize(base, "click ok")
+    assert len(calls) == 2
+    r2 = engine.localize(base.copy(), "click ok")
+    assert len(calls) == 2 and r2 is r1
+
+
+def test_launcher_helpers_and_dry_run():
+    from engine.gui_owl import launcher
+    assert launcher.main(["--dry-run", "--delta-gate", "3.0"]) == 0

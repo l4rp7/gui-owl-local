@@ -1,0 +1,17 @@
+{
+  "id": "shlok071/gui-owl-chromium-workflow-eval",
+  "title": "GUI-Owl Chromium Workflow Eval",
+  "code_file": "kaggle_bundle.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [
+    "shlok071/gui-owl-1-5-4b-pqbawsc-gguf"
+  ],
+  "model_sources": []
+}
