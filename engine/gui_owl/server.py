@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image
 
 from .frame_delta import FrameDeltaConfig, FrameDeltaGate
+from .phase0 import fuse_stage1_stage2_log_density, normalized_entropy_ratio
 from .pointer_head import (
     HAS_TORCH,
     BilinearPointerHead,
@@ -134,6 +135,8 @@ class GuiOwlEngine:
         zc_cfg: ZoomClickConfig = ZoomClickConfig(),
         device: str = "cpu",
         delta_gate: FrameDeltaGate | None = None,
+        skip_zoom_entropy_threshold: float = 0.0,
+        use_jacobian_fusion: bool = False,
     ) -> None:
         self.model_id = model_id
         self.device = device
@@ -147,6 +150,8 @@ class GuiOwlEngine:
         self.controller = ModeController(sg_cfg)
         self.zc_cfg = zc_cfg
         self.delta_gate = delta_gate
+        self.skip_zoom_entropy_threshold = float(skip_zoom_entropy_threshold)
+        self.use_jacobian_fusion = bool(use_jacobian_fusion)
 
     def _score(self, image: Image.Image, prompt: str, grid: Tuple[int, int]) -> np.ndarray:
         actor_h, vis_h = self.hidden_fn(image, prompt, grid)
@@ -193,11 +198,34 @@ class GuiOwlEngine:
             s1_img, s1_grid = prepare_zoomclick_stage(image, stage=1, cfg=self.zc_cfg)
             p1 = self._score(s1_img, prompt, s1_grid)
             pt1 = soft_argmax_2d(p1)
+            # Phase 0: Normalized-Entropy Skip-Zoom (H_tilde = H / ln(N))
+            if self.skip_zoom_entropy_threshold > 0.0 and normalized_entropy_ratio(p1) <= self.skip_zoom_entropy_threshold:
+                mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p1)
+                res = PointerResult(
+                    x_norm1000=round(pt1[0] * 1000.0, 2),
+                    y_norm1000=round(pt1[1] * 1000.0, 2),
+                    stage=1,
+                    mode=mode,
+                    axial_entropy=h_ax,
+                    u_ta=u_ta,
+                    u_ie=u_ie,
+                    u_cd=u_cd,
+                    u_total=u_tot,
+                    abstain=abstain,
+                    crop_box=None,
+                )
+                if self.delta_gate is not None:
+                    self.delta_gate.commit(image, prompt, res)
+                return res
             crop = stage2_crop_box(image.size, pt1, cfg=self.zc_cfg)
             s2_img, s2_grid = prepare_zoomclick_stage(image, stage=2, crop_box=crop, cfg=self.zc_cfg)
             p2 = self._score(s2_img, prompt, s2_grid)
-            pt2 = soft_argmax_2d(p2)
-            x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
+            if self.use_jacobian_fusion:
+                fused_xy, _, _ = fuse_stage1_stage2_log_density(p1, p2, crop, image.size)
+                x_n1000, y_n1000 = fused_xy[0] * 1000.0, fused_xy[1] * 1000.0
+            else:
+                pt2 = soft_argmax_2d(p2)
+                x_n1000, y_n1000 = project_crop_point(pt2, crop, image.size)
             history = np.array([[pt1[0], pt1[1]], [x_n1000 / 1000.0, y_n1000 / 1000.0]], dtype=np.float64)
             mode, h_ax, u_ta, u_ie, u_cd, u_tot, abstain = self.controller.decide(p2, history)
 
@@ -311,6 +339,8 @@ def main() -> None:
     parser.add_argument("--d-model", type=int, default=2560)
     parser.add_argument("--pointer-npz", default=os.environ.get("GUI_OWL_POINTER_NPZ"))
     parser.add_argument("--delta-gate", type=float, default=0.0, help="Enable FrameDeltaGate SAD threshold (0 disables)")
+    parser.add_argument("--skip-zoom-entropy", type=float, default=0.0, help="Phase 0 normalized-entropy skip-zoom threshold (0 disables)")
+    parser.add_argument("--jacobian-fusion", action="store_true", help="Phase 0 Jacobian-corrected Stage-1/Stage-2 log-density fusion")
     args = parser.parse_args()
 
     if args.pointer_npz:
@@ -325,6 +355,8 @@ def main() -> None:
         pointer_head=head,
         hidden_fn=_llama_hidden_adapter(args.llama_url, args.d_model),
         delta_gate=gate,
+        skip_zoom_entropy_threshold=args.skip_zoom_entropy,
+        use_jacobian_fusion=args.jacobian_fusion,
     )
     uvicorn.run(create_app(engine), host=args.host, port=args.port, ws="none")
 

@@ -59,6 +59,9 @@ int main(int argc, char ** argv) {
     cparams.n_batch = static_cast<uint32_t>(n_batch);
     cparams.n_ubatch = static_cast<uint32_t>(n_batch);
     cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    // Phase 0: Embeddings-only mode skips the 2560x151,936 (388.9M MAC/tok) lm_head matmul.
+    cparams.embeddings = true;
+    cparams.pooling_type = LLAMA_POOLING_TYPE_NONE;
     cparams.cb_eval = cb_eval_result_norm;
     cparams.cb_eval_user_data = &cap;
     llama_context * lctx = llama_init_from_model(model, cparams);
@@ -66,6 +69,10 @@ int main(int argc, char ** argv) {
 
     mtmd_context_params vparams = mtmd_context_params_default();
     vparams.use_gpu = (n_gpu != 0);
+    // Phase 0 (llama.cpp#29251): disable F16 ViT FlashAttn to eliminate 45.8x attn_out error;
+    // gate image_max_tokens=512 so raw ViT patches S_v = 4*512 <= 2048 (<=256 MiB FP32 scratch).
+    vparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    vparams.image_max_tokens = 512;
     mtmd_context * mctx = mtmd_init_from_file(mmproj_path, model, vparams);
     if (!mctx) { llama_free(lctx); llama_model_free(model); llama_backend_free(); return 1; }
 
@@ -88,6 +95,7 @@ int main(int argc, char ** argv) {
             std::printf("ERR parse\n"); std::fflush(stdout); continue;
         }
         const auto t0 = std::chrono::steady_clock::now();
+        // Phase 0: full clear before M-RoPE image chunks (never partial seq_rm across images).
         llama_memory_clear(llama_get_memory(lctx), false);
 
         mtmd_helper_bitmap_wrapper bmp_wrap = mtmd_helper_bitmap_init_from_file(mctx, img_path.c_str(), false, opt);
