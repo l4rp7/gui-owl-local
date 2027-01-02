@@ -1,4 +1,4 @@
-"""Week 1-4 Zero-Training Latency, ZoomClick, Escalation, L0 UI-FSM & Gap Detection Harness."""
+"""Week 1-4 + v1.1 Zero-Training 4-Speed Harness (L0 UI-FSM, L1 CoAct-1, L2 KV/CoT-skip/VisualMemory/KVWarmer, L3 ZoomClick/Escalation/PostVerifier, Gap Detection)."""
 from .escalation import (
     EscalationPlan,
     HardwareTier,
@@ -8,6 +8,13 @@ from .escalation import (
 )
 from .gap_detector import FailureKind, GapCluster, GapEvent, GroupGapDetector, RecommendationKind
 from .kv_prefix import CoTMode, GoalComplexity, KVPrefixManager, PromptBundle, System1CoTController
+from .post_verifier import (
+    PostActionVerifier,
+    PostVerifierMetrics,
+    VerificationVerdict,
+    parse_verifier_json,
+    requires_pre_reasoning,
+)
 from .runtime import HarnessRuntime, RuntimeMetrics, StepOutcome
 from .state_gate import (
     GateDecision,
@@ -27,6 +34,17 @@ from .uifsm_cache import (
     UnifiedActionGate,
     extract_patch_descriptor,
 )
+from .visual_memory import (
+    KVWarmerMetrics,
+    MemoryStepResult,
+    ProactiveKVWarmer,
+    RecallResult,
+    RollingVisualMemory,
+    VisualArchive,
+    VisualMemoryMetrics,
+    VisualTurnRecord,
+    check_aspect_ratio,
+)
 from .week3_bridge import TaskRunner, TaskRunResult, build_mvp_runtime
 from .zoomclick import ZoomClickGrounder, ZoomClickResult, compute_zoom_crop
 
@@ -45,13 +63,20 @@ __all__ = [
     "HardwareTier",
     "HarnessRuntime",
     "KVPrefixManager",
+    "KVWarmerMetrics",
+    "MemoryStepResult",
     "MultimodalEscalator",
     "PatchbellGaussianGuard",
     "PixelDiffGate",
     "PixelDiffResult",
     "PlannerProfile",
+    "PostActionVerifier",
+    "PostVerifierMetrics",
+    "ProactiveKVWarmer",
     "PromptBundle",
+    "RecallResult",
     "RecommendationKind",
+    "RollingVisualMemory",
     "RuntimeMetrics",
     "StepOutcome",
     "StuckDetector",
@@ -63,13 +88,20 @@ __all__ = [
     "UIFSMTransition",
     "UISettleGate",
     "UnifiedActionGate",
+    "VerificationVerdict",
+    "VisualArchive",
     "VisualDeltaPacket",
+    "VisualMemoryMetrics",
+    "VisualTurnRecord",
     "ZoomClickGrounder",
     "ZoomClickResult",
     "build_mvp_runtime",
+    "check_aspect_ratio",
     "classify_html",
     "compute_ui_state_hash",
     "compute_zoom_crop",
     "extract_patch_descriptor",
+    "parse_verifier_json",
+    "requires_pre_reasoning",
     "select_planner_profile",
 ]

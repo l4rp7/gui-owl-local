@@ -1,4 +1,4 @@
-"""Week 3 + Week 4 bridge wiring KV prefixing, state gating, L1 tools, ZoomClick, escalation, L0 UI-FSM & Gap Detection."""
+"""Week 3 + Week 4 + v1.1 bridge wiring KV prefixing, state gating, L1 tools, ZoomClick, escalation, L0 UI-FSM, Gap Detection, visual memory, KV warmup, and post-action verification."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -9,6 +9,7 @@ from typing import Any
 from .escalation import EscalationPlan, MultimodalEscalator, select_planner_profile
 from .gap_detector import GroupGapDetector
 from .kv_prefix import CoTMode, GoalComplexity, KVPrefixManager, System1CoTController
+from .post_verifier import PostActionVerifier
 from .runtime import HarnessRuntime, ModelFn, StepOutcome
 from .state_gate import (
     Frame,
@@ -21,6 +22,7 @@ from .state_gate import (
 )
 from .tool_registry import ToolRegistry
 from .uifsm_cache import ConflictGatedUIFSM, UnifiedActionGate
+from .visual_memory import ProactiveKVWarmer, RollingVisualMemory
 from .zoomclick import ExecuteClickFn, ZoomClickGrounder, ZoomClickResult
 
 StepPayload = tuple[Frame, Sequence[Mapping[str, Any]], float, Rect, str]
@@ -57,7 +59,7 @@ def _format_goal_with_plan(goal: str, plan: EscalationPlan | None) -> str:
 
 
 class TaskRunner:
-    """Executes multi-step tasks across Weeks 1-4 modules (L0 UI-FSM, L1 tools, L2 4B, L3 ZoomClick/Escalation, Gap Detection)."""
+    """Executes multi-step tasks across Weeks 1-4 + v1.1 modules."""
 
     def __init__(
         self,
@@ -105,7 +107,7 @@ class TaskRunner:
         app_id: str = "desktop",
         domain: str = "",
     ) -> TaskRunResult:
-        """Run up to max_steps with L0 UI-FSM bypass, Step-0 handoff, ZoomClick fallback, and safety/gap hooks."""
+        """Run up to max_steps with L0 UI-FSM bypass, Step-0 handoff, ZoomClick fallback, and v1.1 memory/verifier hooks."""
         outcomes: list[StepOutcome] = []
         active_plan: EscalationPlan | None = None
         complexity: GoalComplexity = goal_complexity
@@ -164,6 +166,8 @@ class TaskRunner:
                 failed_bbox=failed_bbox,
                 ocr_hint=ocr_hint,
                 escalate_fn=self._escalate,
+                app_id=app_id,
+                domain=domain,
             )
 
             # Multivac-RSI Unified Action Gate check on emitted actions
@@ -244,8 +248,11 @@ def build_mvp_runtime(
     uifsm: ConflictGatedUIFSM | None = None,
     gap_detector: GroupGapDetector | None = None,
     safety_gate: UnifiedActionGate | None = None,
+    visual_memory: RollingVisualMemory | None = None,
+    kv_warmer: ProactiveKVWarmer | None = None,
+    post_verifier: PostActionVerifier | None = None,
 ) -> TaskRunner:
-    """Assemble the full Week 1-4 TaskRunner stack for local MVP execution."""
+    """Assemble the full Week 1-4 + v1.1 TaskRunner stack for local execution."""
     latest_frame: list[Frame | None] = [None]
 
     grounder = ZoomClickGrounder(predict_fn)
@@ -267,6 +274,9 @@ def build_mvp_runtime(
         settle_gate=UISettleGate(),
         stuck_detector=StuckDetector(),
         tool_registry=tool_registry,
+        visual_memory=visual_memory,
+        kv_warmer=kv_warmer,
+        post_verifier=post_verifier,
     )
     profile = select_planner_profile(vram_gb=vram_gb)
     escalator = MultimodalEscalator(profile=profile, transport_fn=transport_fn)

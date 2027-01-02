@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end 4-speed benchmark for GUI-Owl-Local Weeks 1-4 harness."""
+"""End-to-end 4-speed + v1.1 benchmark for GUI-Owl-Local harness."""
 from __future__ import annotations
 
 import json
@@ -50,6 +50,7 @@ def main() -> None:
             transport_fn=transport_fn,
             fetch_fn=fake_fetch,
             execute_click_fn=lambda act, x, y, txt: clicks.append((x, y)),
+            enable_v1_1=False,
         )
 
         # Scenario A: Vague prompt -> Step-0 escalation -> L1 python_calc_sandbox -> L1 fetch -> L3 ZoomClick fallback -> Done
@@ -98,6 +99,44 @@ def main() -> None:
         rubric_path = gap_detector.sync_rubric_markdown()
         gaps = gap_detector.detect_gaps()
 
+        # Scenario D (v1.1): 15-step long-horizon trajectory with 3-image folding, Eidolon proactive KV warmup, & MiniSkydive post-verification
+        warmups_d: list[dict[str, Any]] = []
+        runner_d, _, _ = build_production_runner(
+            workspace_root=root,
+            system_prompt="You are GUI-Owl-1.5-4B.",
+            predict_fn=predict_fn,
+            vram_gb=8.0,
+            enable_v1_1=True,
+            max_active_images=3,
+            warmup_fn=lambda p: warmups_d.append(p),
+        )
+        frames_d = [np.full((720, 1280, 3), (15 + i * 16) % 250, dtype=np.uint8) for i in range(16)]
+        step_d = 0
+
+        def model_d(payload: dict[str, Any], bundle: Any, frame: np.ndarray) -> dict[str, Any]:
+            nonlocal step_d
+            step_d += 1
+            if step_d >= 15:
+                return {"type": "done", "summary": "Completed 15-step flow"}
+            return {"type": "click", "x": 100 + step_d * 10, "y": 200}
+
+        t2 = time.perf_counter()
+        res_d = runner_d.run_task(
+            goal="Complete 15-step multi-screen onboarding flow",
+            step_provider=lambda i: (frames_d[i], [{"role": "button", "name": f"Next {i}"}], 320.0, (0, 0, 40, 40), f"Screen {i}"),
+            model_fn=model_d,
+            goal_complexity="simple",
+            max_steps=16,
+            session_id="bench_s4_v11",
+            app_id="chrome",
+            domain="app.local",
+        )
+        if runner_d.runtime.kv_warmer is not None:
+            runner_d.runtime.kv_warmer.wait_for_pending()
+        t_d_ms = (time.perf_counter() - t2) * 1000.0
+        vm = runner_d.runtime.visual_memory
+        assert vm is not None
+
         pdiff_samples = runner.runtime.metrics._pixel_diff_ms
         pdiff_p50 = float(np.median(pdiff_samples)) if pdiff_samples else 0.0
 
@@ -124,6 +163,18 @@ def main() -> None:
                 "detected_clusters": len(gaps),
                 "top_recommendation": gaps[0].recommendation if gaps else "NONE",
                 "rubric_written": rubric_path.exists(),
+            },
+            "scenario_d_v1_1_long_horizon_15step": {
+                "completed": res_d.completed,
+                "steps": res_d.steps_executed,
+                "active_images_capped_at": len(vm.active_frames),
+                "frames_folded": vm.metrics.frames_folded,
+                "estimated_image_tokens_saved": vm.metrics.estimated_image_tokens_saved,
+                "proactive_kv_warmups_fired": runner_d.runtime.metrics.proactive_kv_warmups,
+                "post_action_verifications": runner_d.runtime.metrics.post_verifications,
+                "cot_skipped_steps": runner_d.runtime.metrics.cot_skipped_steps,
+                "kv_prefix_misses": runner_d.runtime.metrics.prefix_cache_misses,
+                "harness_overhead_ms": round(t_d_ms, 3),
             },
         }
         print(json.dumps(report, indent=2))

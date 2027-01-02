@@ -1,4 +1,4 @@
-"""Live llama-server + Playwright/CDP adapter for the 4-speed GUI-Owl-Local harness."""
+"""Live llama-server + Playwright/CDP adapter for the 4-speed GUI-Owl-Local harness (v1.1)."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -14,7 +14,9 @@ import numpy as np
 
 from .gap_detector import GroupGapDetector
 from .kv_prefix import GoalComplexity, PromptBundle
+from .post_verifier import PostActionVerifier, VerifyFn
 from .uifsm_cache import ConflictGatedUIFSM, UnifiedActionGate
+from .visual_memory import ProactiveKVWarmer, RollingVisualMemory, WarmupFn
 from .week3_bridge import TaskRunner, TaskRunResult, build_mvp_runtime
 
 
@@ -40,7 +42,7 @@ def make_llama_server_model_fn(
         req = urllib.request.Request(
             url,
             data=json.dumps(body).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "GUI-Owl-Local/1.0"},
+            headers={"Content-Type": "application/json", "User-Agent": "GUI-Owl-Local/1.1"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -66,6 +68,30 @@ def make_llama_server_model_fn(
         return {"type": "raw_text", "text": text}
 
     return _model_fn
+
+
+def make_llama_server_warmup_fn(
+    config: LiveServerConfig | None = None,
+    *,
+    http_post_fn: Callable[[str, dict[str, Any], float], dict[str, Any]] | None = None,
+) -> WarmupFn:
+    """Return a non-blocking 1-token llama-server /completion warmup callback for ProactiveKVWarmer."""
+    cfg = config or LiveServerConfig()
+    endpoint = cfg.base_url.rstrip("/") + "/completion"
+
+    def _default_post(url: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "GUI-Owl-Local/1.1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=min(timeout, 5.0)) as resp:
+            raw = resp.read(cfg.max_response_bytes)
+            return json.loads(raw.decode("utf-8"))
+
+    post = http_post_fn or _default_post
+    return lambda payload: post(endpoint, payload, min(cfg.timeout_s, 5.0))
 
 
 class PlaywrightBrowserAdapter:
@@ -151,12 +177,19 @@ def build_production_runner(
     fetch_fn: Callable[[str, float], str] | None = None,
     search_fn: Callable[[str, int], list[dict[str, str]]] | None = None,
     launcher_fn: Callable[[str], bool] | None = None,
+    enable_v1_1: bool = True,
+    max_active_images: int = 3,
+    warmup_fn: WarmupFn | None = None,
+    verify_fn: VerifyFn | None = None,
 ) -> tuple[TaskRunner, ConflictGatedUIFSM, GroupGapDetector]:
-    """Build the full Weeks 1-4 production TaskRunner with L0 UI-FSM, GapDetector, and UnifiedActionGate."""
+    """Build the full Weeks 1-4 + v1.1 production TaskRunner."""
     root = Path(workspace_root)
     uifsm = ConflictGatedUIFSM()
     gap_detector = GroupGapDetector(root / ".gui_owl_gaps")
     safety_gate = UnifiedActionGate(confirm_fn=confirm_fn)
+    visual_memory = RollingVisualMemory(max_active_images=max_active_images) if enable_v1_1 else None
+    kv_warmer = ProactiveKVWarmer(warmup_fn) if (enable_v1_1 and warmup_fn is not None) else None
+    post_verifier = PostActionVerifier(verify_fn=verify_fn) if enable_v1_1 else None
     runner = build_mvp_runtime(
         workspace_root=root,
         system_prompt=system_prompt,
@@ -170,5 +203,8 @@ def build_production_runner(
         uifsm=uifsm,
         gap_detector=gap_detector,
         safety_gate=safety_gate,
+        visual_memory=visual_memory,
+        kv_warmer=kv_warmer,
+        post_verifier=post_verifier,
     )
     return runner, uifsm, gap_detector
